@@ -24,6 +24,9 @@ canvas{display:block;width:100%;height:100%}
 #ov h2{font-size:30px;margin:0;color:#ffd23f}#ov p{margin:0;max-width:520px;font-size:15px}
 button{font:inherit;font-weight:700;background:#ffd23f;color:#1d2230;border:0;border-radius:10px;padding:9px 16px;cursor:pointer}
 button:disabled{opacity:.4;cursor:default}
+#food{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;gap:8px;pointer-events:none}
+#food button{pointer-events:auto;background:rgba(0,0,0,.6);color:#fff;font-size:22px;padding:5px 12px;display:flex;align-items:center;gap:6px}
+#food small{font-size:12px;opacity:.7}
 #pad{display:none;gap:8px;align-items:center}
 #pad .g{display:grid;grid-template-columns:repeat(3,48px);gap:4px}#pad button{padding:0;height:48px;touch-action:none;user-select:none}
 @media (pointer:coarse){#pad{display:flex}}
@@ -36,11 +39,12 @@ button:disabled{opacity:.4;cursor:default}
   <div class="bw"><span>ALERT</span><div class="b"><i id="sus" style="background:#ff4d4d"></i></div></div></div>
   <div id="dl"></div><div id="iv"></div></div>
  <div id="toast"></div>
+ <div id="food"></div>
  <div id="shop"></div>
  <div id="ov"><h2 id="oh">DIG OUT OF PRISON</h2>
   <p id="op">Dig down through the floor of your cell, one block at a time, and break into the old sewer <span id="depthText"></span> m below.<br><br>
   Dirt and stone fill your pack. Visit the other cells and sell it for 🧻 toilet paper, then buy better tools, sharpening and food.<br><br>
-  <b>WASD</b> move · <b>mouse</b> (click game) or <b>← →</b> look · hold <b>E</b> dig · <b>F</b> talk · <b>C</b> rug over the hole · <b>W/S</b> climb in the shaft<br>
+  <b>WASD</b> move · <b>mouse</b> (click game) or <b>← →</b> look · hold <b>E</b> dig · <b>F</b> talk · <b>C</b> rug over the hole · <b>W/S</b> climb in the shaft · <b>number keys</b> eat<br>
   <b>Normal</b>: daytime is safe, so dig, trade and shop freely.<br><span id="hardText"></span><br>At <b>night</b> the guard patrols and stops to scan your cell. Keep the rug on the hole (even when you're down it) and stay out of his flashlight. If he busts you, he takes half your pack.</p>
   <button id="go">PLAY</button><button id="goh" style="background:#ff6b5a">HARD MODE</button></div>
 </div>
@@ -91,7 +95,15 @@ const BUST_TAKES = 0.5;       // how much of your pack the guard takes when he b
 // Tools: name, digging power, color, price in 🧻. One list, used by the shop AND the buying.
 const TL = [['Spoon', 1, 0xd9dde2, 0], ['Shovel', 2.2, 0x9a6b3a, 20], ['Pickaxe', 4, 0x7a7f88, 60], ['Jackhammer', 9, 0xf2b134, 150]];
 const PR = {concrete: 3, dirt: 2, clay: 4, stone: 6, gold: 40};   // what Rico pays per block
-const SHOP = {sharpen: 3, bread: 2, breadEnergy: 30, stew: 6};    // other prices in 🧻
+const SHOP = {sharpen: 3};    // the Smith's sharpening price in 🧻
+
+// Food: what the Cook sells. Each food gets a slot in the food bar and a number key (1, 2, 3...), in this order.
+// One list, used by the Cook's shop, the food bar, the keys AND the eating.
+const FOOD = {
+  bread: {name: 'Bread',       icon: '🍞', price: 2, energy: 30},
+  pizza: {name: 'Pizza',       icon: '🍕', price: 4, energy: 65},
+  stew:  {name: 'Prison stew', icon: '🍲', price: 6, energy: 100},
+};
 
 // ============================================================
 // THE GAME
@@ -150,13 +162,15 @@ cam.add(new THREE.PointLight(0xffe2a8,.9,14));
 const spoonM=new THREE.Group();[[.05,.05,.55,0xd9dde2,0,0,0],[.14,.04,.2,0xd9dde2,0,0,-.38]].forEach(([w,h,d,c,x,y,z])=>box(w,h,d,c,x,y,z,spoonM));spoonM.position.set(.4,-.35,-.8);spoonM.rotation.y=-.2;cam.add(spoonM);
 // state
 let state='ready',keys={},tp=0,inv={concrete:0,dirt:0,clay:0,stone:0,gold:0},en=100,dur=100,tool=0,dug=0,pos=0,bp=0,covered=false,sus=0,t=0,gx=-10,gdir=1,gwait=0,look=false,digging=false,toastT=0,yaw=0,pitch=0,pitchV=0,camY=3.1,cur=0,ct=0,ad=0,clk=0,night=false,wasN=false,dark=0,shopN=null;
-const count=()=>Object.values(inv).reduce((a,b)=>a+b,0);
+const food={};for(const k in FOOD)food[k]=0;   // your food backpack, kept apart from blocks so Rico can't sell it
+const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);
+const count=()=>sum(inv)+sum(food);              // food takes up pack space too
 const pack=()=>count()>=mode.pack;
 const clock=s=>{s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};  // 205 -> "3:25"
 function toast(s,ms){const e=$('toast');e.textContent=s;e.style.opacity=1;clearTimeout(toastT);toastT=setTimeout(()=>e.style.opacity=0,ms||1600)}
 function setTool(i){tool=i;dur=100;spoonM.scale.setScalar(1+i*.25);spoonM.children.forEach(m=>m.material.color.setHex(TL[i][2]))}
 function start(m){mode=m;$('ov').style.display='none';reset()}
-function reset(){while(rings.children.length)rings.remove(rings.children[0]);tp=mode.startPaper;for(const k in inv)inv[k]=0;en=100;dug=0;pos=0;bp=0;covered=false;rug.visible=false;sus=0;t=0;clk=0;night=false;wasN=false;dark=0;yaw=0;pitch=0;cur=0;camY=3.1;P.position.set(0,0,0);setTool(0);setBlk(0);state='play'}
+function reset(){while(rings.children.length)rings.remove(rings.children[0]);tp=mode.startPaper;for(const k in inv)inv[k]=0;for(const k in food)food[k]=0;drawFood();en=100;dug=0;pos=0;bp=0;covered=false;rug.visible=false;sus=0;t=0;clk=0;night=false;wasN=false;dark=0;yaw=0;pitch=0;cur=0;camY=3.1;P.position.set(0,0,0);setTool(0);setBlk(0);state='play'}
 // Busted: the guard takes BUST_TAKES of each kind of block (rounded down) and puts you back in your cell.
 function caught(){sus=0;let took=0;for(const k in inv){const n=Math.floor(inv[k]*BUST_TAKES);inv[k]-=n;took+=n}pos=0;P.position.set(0,0,0);covered=true;rug.visible=true;toast('BUSTED! The guard took '+took+' blocks.',2200)}
 // Is this spot in the flashlight beam? It starts at the guard and gets wider as it shines into the cell.
@@ -169,17 +183,25 @@ function renderShop(){const n=shopN;let h='<h2 style="margin:0;color:#ffd23f">'+
  const btn=(id,txt,dis)=>h+='<button '+(dis?'disabled ':'')+'onclick="B(\''+id+'\')">'+txt+'</button>';
  if(n.role==='buy'){const v=sellValue();h+='<div>'+Object.entries(PR).map(([k,p])=>k+' '+p).join(' · ')+'</div>';btn('sell','Sell everything (+'+v+' 🧻)',!v)}
  if(n.role==='smith'){btn('sharp','Sharpen your '+TL[tool][0]+' ('+SHOP.sharpen+' 🧻)',dur>=99||tp<SHOP.sharpen);[1,2,3].forEach(i=>btn('t'+i,TL[i][0]+' ('+TL[i][3]+' 🧻)',tool>=i||tp<TL[i][3]))}
- if(n.role==='cook'){btn('f1','Bread: +'+SHOP.breadEnergy+' energy ('+SHOP.bread+' 🧻)',tp<SHOP.bread||en>=99);btn('f2','Prison stew: full energy ('+SHOP.stew+' 🧻)',tp<SHOP.stew||en>=99)}
+ if(n.role==='cook')for(const k in FOOD){const f=FOOD[k];btn('food:'+k,'Buy '+f.icon+' '+f.name+': +'+f.energy+' energy ('+f.price+' 🧻)',tp<f.price||pack())}
  if(n.role==='tip')h+='<div style="max-width:400px">“Rock chews up a spoon. Get a pickaxe. At night, keep the rug on that hole, even when you’re down it. And stay out of his flashlight when he stops at your cell.”</div>';
  btn('x','Close',false);$('shop').innerHTML=h}
 function B(id){
  if(id==='x'){closeShop();return}
  if(id==='sell'){const v=sellValue();for(const k in inv)inv[k]=0;tp+=v;toast('+'+v+' 🧻',900)}
  else if(id==='sharp'){tp-=SHOP.sharpen;dur=100}
- else if(id==='f1'){tp-=SHOP.bread;en=Math.min(100,en+SHOP.breadEnergy)}
- else if(id==='f2'){tp-=SHOP.stew;en=100}
+ else if(id.startsWith('food:')){const k=id.slice(5);tp-=FOOD[k].price;food[k]++;drawFood()}
  else if(id[0]==='t'){const i=+id[1];tp-=TL[i][3];setTool(i)}
  renderShop()}
+// Eat one of a food. If you're already full, it stays in your bar.
+function eat(k){if(state!=='play'||!food[k])return;if(en>=99){toast('You’re full!',700);return}
+ food[k]--;en=Math.min(100,en+FOOD[k].energy);toast(FOOD[k].icon+' +'+FOOD[k].energy+' energy',700);drawFood()}
+// The food bar: one slot for each food you have, showing its number key. Redrawn only when your food changes.
+function drawFood(){const bar=$('food');bar.innerHTML='';
+ Object.keys(FOOD).forEach((k,i)=>{if(!food[k])return;const b=document.createElement('button');
+  b.innerHTML='<small>'+(i+1)+'</small>'+FOOD[k].icon+' ×'+food[k];
+  b.onpointerdown=e=>e.preventDefault();   // don't keep focus, or Space (dig) would "click" it again
+  b.onclick=()=>eat(k);bar.appendChild(b)})}
 function openShop(n){shopN=n;state='shop';document.exitPointerLock&&document.exitPointerLock();$('shop').style.display='flex';renderShop()}
 function closeShop(){state='play';$('shop').style.display='none'}
 const near=()=>{const p=P.position;return pos===0&&p.z<5.2?NP.find(n=>Math.hypot(p.x-n.x,p.z+2.5)<3.8):null};
@@ -190,6 +212,7 @@ let lt=null;wrap.addEventListener('touchstart',e=>{lt=e.touches[0]},{passive:tru
 function press(k){
  if(k==='f'){if(state==='shop')closeShop();else if(state==='play'){const n=near();if(n)openShop(n)}}
  if(k==='escape'&&state==='shop')closeShop();
+ if(/^[1-9]$/.test(k)){const fk=Object.keys(FOOD)[k-1];if(fk)eat(fk)}   // number keys eat from the food bar
  if(k==='c'&&state==='play'&&(pos>0||Math.hypot(P.position.x-HX,P.position.z-HZ)<3)){covered=!covered;rug.visible=covered;toast(covered?'Rug over the hole':'Hole uncovered',800)}
  if(k==='enter'&&state==='won'){$('ov').style.display='none';reset()}}
 addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k.startsWith('arrow')||k===' ')e.preventDefault();if(!keys[k])press(k);keys[k]=true});
