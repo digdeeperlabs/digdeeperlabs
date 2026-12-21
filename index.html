@@ -8,24 +8,36 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
   <style>
+    /* ============================================================
+       TUNING: change these to change the home page.
+       ============================================================ */
+    :root {
+      /* The door's hitbox, as a percent of the VIDEO (not the screen).
+         0% left = left edge of the video, 0% top = top edge. */
+      --DOOR_LEFT: 40%;            /* how far from the left edge the door starts */
+      --DOOR_TOP: 25%;             /* how far from the top edge the door starts */
+      --DOOR_WIDTH: 20%;           /* how wide the door is */
+      --DOOR_HEIGHT: 60%;          /* how tall the door is */
+      --HITBOX_OUTLINE: 3px dashed red;  /* shows the hitbox while aiming. Set to: none */
+
+      --GAME_ROOM_COLOR: #2a0055;  /* the lit-up room behind the door */
+      --FADE_TIME: 5s;             /* how long the game room takes to fade in */
+    }
+
+    /* Anything with "hidden" stays hidden, even if it has display: flex. */
+    [hidden] { display: none !important; }
+
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     body {
       min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 2.5rem;
-      padding: 2rem;
-      background: radial-gradient(ellipse at center, #1a0033 0%, #05000a 70%);
+      background: #000;
       color: #fff;
       font-family: 'Press Start 2P', monospace;
       text-align: center;
-      overflow: hidden;
     }
 
-    /* CRT scanlines */
+    /* CRT scanlines over everything */
     body::after {
       content: "";
       position: fixed;
@@ -39,42 +51,82 @@
       );
     }
 
-    h1 {
-      font-size: clamp(1.8rem, 7vw, 4.5rem);
-      line-height: 1.3;
-      color: #ff2bd6;
-      text-shadow:
-        0 0 6px #ff2bd6,
-        0 0 20px #ff2bd6,
-        4px 4px 0 #00f0ff;
+    /* ---------- THE THEATER: black screen that holds the video ---------- */
+    #theater {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
     }
 
-    /* "Click here for games": a button that looks like blinking terminal text */
-    #menuButton {
-      font: inherit;
-      font-size: clamp(0.8rem, 2.5vw, 1.2rem);
-      color: #39ff14;
-      text-shadow: 0 0 8px #39ff14;
+    /* The stage is exactly the video's shape, as big as fits on screen.
+       The script fills in --video-ratio from the video file itself. */
+    #stage {
+      --video-ratio: 16 / 9;
+      position: relative;
+      aspect-ratio: var(--video-ratio);
+      width: min(100vw, calc(100vh * (var(--video-ratio))));
+    }
+
+    #entranceVideo {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* The invisible door hitbox, glued to the door in the video */
+    #doorHitbox {
+      position: absolute;
+      left: var(--DOOR_LEFT);
+      top: var(--DOOR_TOP);
+      width: var(--DOOR_WIDTH);
+      height: var(--DOOR_HEIGHT);
       background: none;
       border: none;
+      outline: var(--none);
       cursor: pointer;
-      animation: blink 1.2s steps(1, end) infinite;
     }
 
-    /* The game menu, hidden until the button is clicked */
-    #gameMenu {
+    /* Keyboard players still see where they are */
+    #doorHitbox:focus-visible {
+      outline: 3px solid #fff;
+    }
+
+    #skipButton {
+      position: absolute;
+      right: 1rem;
+      bottom: 1rem;
+      font: inherit;
+      font-size: 0.7rem;
+      padding: 0.7rem 1rem;
+      color: #fff;
+      background: rgba(0, 0, 0, 0.6);
+      border: 2px solid #fff;
+      cursor: pointer;
+    }
+
+    /* ---------- THE GAME ROOM ---------- */
+    #gameRoom {
+      min-height: 100vh;
       display: flex;
       flex-direction: column;
       align-items: center;
+      justify-content: center;
       gap: 1.2rem;
+      padding: 2rem 1rem;
+      background: radial-gradient(ellipse at center, var(--GAME_ROOM_COLOR) 0%, #05000a 75%);
+      animation: fadeIn var(--FADE_TIME) ease-out;
     }
 
-    #gameMenu[hidden] {
-      display: none;
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
     }
 
     .game {
-      font-size: clamp(1rem, 4vw, 1.6rem);
+      font-size: clamp(0.8rem, 4vw, 1.4rem);
       color: #00f0ff;
       text-decoration: none;
       text-shadow: 0 0 8px #00f0ff;
@@ -90,45 +142,84 @@
       text-shadow: none;
     }
 
-    /* Blink with opacity, not visibility: a see-through button can still be
-       clicked, but a "visibility: hidden" one can't. */
-    @keyframes blink {
-      50% { opacity: 0; }
-    }
-
     @media (prefers-reduced-motion: reduce) {
-      #menuButton { animation: none; }
+      #gameRoom { animation: none; }
     }
   </style>
 </head>
 <body>
-  <h1>Dig Deeper<br>Labs</h1>
-  <button id="menuButton" aria-expanded="false" aria-controls="gameMenu"></button>
-  <nav id="gameMenu" hidden></nav>
+  <div id="theater">
+    <div id="stage">
+      <!-- "#t=0.001" makes every browser show the first frame before it plays. -->
+      <video id="entranceVideo" src="media/entrance.mp4#t=0.001" playsinline preload="auto"></video>
+      <button id="doorHitbox" aria-label="Open the door to the games"></button>
+    </div>
+    <button id="skipButton" hidden>Skip ▶▶</button>
+  </div>
+
+  <nav id="gameRoom" hidden></nav>
 
   <script src="shared/games.js"></script>
   <script>
+    // ============================================================
+    // THE STATE MACHINE: the page is always in exactly one state.
+    //   "start" → video frozen on its first frame, door clickable
+    //   "video" → the entrance video is playing
+    //   "games" → the lit-up game room
+    // ============================================================
+    const theater  = document.getElementById("theater");
+    const stage    = document.getElementById("stage");
+    const door     = document.getElementById("doorHitbox");
+    const skip     = document.getElementById("skipButton");
+    const gameRoom = document.getElementById("gameRoom");
+    const video    = document.getElementById("entranceVideo");
+
+    let state = "start";
+
+    // Show only what belongs to the new state.
+    function goTo(newState) {
+      state = newState;
+      theater.hidden  = state === "games";
+      door.hidden     = state !== "start";
+      skip.hidden     = state !== "video";
+      gameRoom.hidden = state !== "games";
+    }
+
     // Build one link per game from the list in shared/games.js.
-    const menu = document.getElementById("gameMenu");
     for (const game of GAMES) {
       const link = document.createElement("a");
       link.className = "game";
       link.href = game.id + "/";
       link.textContent = "▶ " + game.name.toUpperCase();
       link.title = game.blurb;
-      menu.appendChild(link);
+      gameRoom.appendChild(link);
     }
 
-    // Clicking the button opens the menu. Clicking again closes it,
-    // and the button's words change to match.
-    const OPEN_TEXT = "> Click here for games_";
-    const CLOSE_TEXT = "> Click here to return to the homepage_";
-    const button = document.getElementById("menuButton");
-    button.textContent = OPEN_TEXT;
-    button.addEventListener("click", () => {
-      menu.hidden = !menu.hidden;
-      button.textContent = menu.hidden ? OPEN_TEXT : CLOSE_TEXT;
-      button.setAttribute("aria-expanded", String(!menu.hidden));
+    // Make the stage the exact shape of the video, read from the file itself,
+    // so the door hitbox lines up no matter what size the video is.
+    video.addEventListener("loadedmetadata", () => {
+      stage.style.setProperty("--video-ratio", video.videoWidth + " / " + video.videoHeight);
+    });
+
+    // Click the door (or Tab to it and press Enter/Space): play the video.
+    // The click is what lets the browser play sound.
+    door.addEventListener("click", () => {
+      goTo("video");
+      video.currentTime = 0;
+      video.play().catch(() => goTo("games"));  // can't play? go straight in
+    });
+
+    // The video tells us when it's done. We never write its length anywhere.
+    video.addEventListener("ended", () => goTo("games"));
+
+    // If the video file is missing or broken, don't get stuck.
+    video.addEventListener("error", () => {
+      if (state === "video") goTo("games");
+    });
+
+    skip.addEventListener("click", () => {
+      video.pause();
+      goTo("games");
     });
   </script>
 </body>
